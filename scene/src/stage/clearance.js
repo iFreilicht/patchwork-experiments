@@ -29,9 +29,10 @@ export function depthRange({ dist, radius, clear, known = true, held = null }) {
  * near plane must not cut (extents): each object's box with a margin of 5%
  * (at least 5 cm), so what moves without a refit (a loop's dressing of an
  * object's nodes) stays clear of the near plane, and the radius of
- * everything together (1 when there's nothing).
+ * everything together (1 when there's nothing), and the sphere around it
+ * all (null when there's nothing).
  * @param {Iterable<{ content: object | null, box: Box3 }>} shown  @param {Iterable<Box3>} extents
- * @returns {{ near: [object | null, Box3][], radius: number }}
+ * @returns {{ near: [object | null, Box3][], radius: number, sphere: Sphere | null }}
  */
 export function sceneDepth(shown, extents) {
   const all = new Box3();
@@ -42,7 +43,24 @@ export function sceneDepth(shown, extents) {
     near.push([content, box.clone().expandByScalar(Math.max(0.05, r * 0.05))]);
   }
   for (const b of extents) all.union(b);
-  return { near, radius: all.isEmpty() ? 1 : Math.max(all.getBoundingSphere(new Sphere()).radius, 1e-4) };
+  const sphere = all.isEmpty() ? null : all.getBoundingSphere(new Sphere());
+  return { near, radius: sphere ? Math.max(sphere.radius, 1e-4) : 1, sphere };
+}
+
+/**
+ * An orthographic camera's depth range: everything drawn in the view's box
+ * shows, before the eye too (it stands where perspective's would, which can
+ * be inside the scene), so its near plane may lie behind the eye; a
+ * holder's own `held.near` / `held.far` stay. Its rays start there
+ * (picking.js aimRay).
+ * @param {{ near: number, far: number }} range  depthRange's
+ * @param {{ sphere: Sphere | null, eye: Vector3, forward: Vector3, dist: number, held?: { near?: number, far?: number } | null }} o  sphere: sceneDepth's
+ */
+export function orthographicRange({ near, far }, { sphere, eye, forward, dist, held = null }) {
+  if (!sphere) return { near, far };
+  const depth = sphere.center.clone().sub(eye).dot(forward);
+  const reach = sphere.radius * 1.01 + dist * 1e-3;
+  return { near: held?.near == null ? Math.min(near, depth - reach) : near, far: held?.far == null ? Math.max(far, depth + reach) : far };
 }
 
 /**

@@ -206,6 +206,9 @@ describe("the stage's pure helpers", () => {
     const homeOf = (doc) => startOf(doc).home;
     expect(initialCamera({ stored: { position: [3, 3, 3], target: [0, 1, 0], fov: 30 }, home: homeOf({ view: { start: { home } } }) })).toEqual({ position: [3, 3, 3], target: [0, 1, 0], fov: 30 });
     expect(initialCamera({ stored: { position: "nope" }, home: homeOf({ view: { start: { home } } }) })).toEqual(home);
+    // the projection is kept, and only one of the two
+    expect(initialCamera({ stored: { position: [1, 2, 3], projection: "orthographic" } })).toEqual({ position: [1, 2, 3], projection: "orthographic" });
+    expect(initialCamera({ stored: { position: [1, 2, 3], projection: "fisheye" } })).toEqual({ position: [1, 2, 3] });
     expect(initialCamera({ home: homeOf({ camera: stray }) })).toBeNull();
     expect(initialCamera({ home: homeOf({ view: { home } }) })).toBeNull();
     expect(initialCamera({ home: homeOf({}) })).toBeNull();

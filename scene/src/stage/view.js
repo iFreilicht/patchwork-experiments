@@ -194,6 +194,8 @@ export function createView(element, { url = "scene", openStage = null } = {}) {
     pointer: Object.freeze({ locked: false, lock: false, wanted: false, released: false, refused: false }),
     escape: Object.freeze({ layer: null, hint: "" }),
     theme: null,
+    // what the camera shows: "perspective" or "orthographic" (the viewport's)
+    projection: "perspective",
     // the stage selection is scoped by (STAGE.md, "The input chain"): the outermost's ([]) until Enter moves it
     focus: Object.freeze([]),
     // every open doc's packages this viewer doesn't have (unionPackages): the packages prompt's
@@ -208,6 +210,7 @@ export function createView(element, { url = "scene", openStage = null } = {}) {
   const viewport = new Viewport({ port, themeRoot: root, time });
   atom.swap(assoc("theme", viewport.theme));
   cleanups.push(viewport.onTheme((t) => atom.swap(assoc("theme", t))));
+  cleanups.push(viewport.onProjection((p) => atom.swap(assoc("projection", p))));
   let canvas = viewport.canvas;
   if (!viewport.ok) {
     canvas = document.createElement("canvas");
@@ -522,6 +525,8 @@ export function createView(element, { url = "scene", openStage = null } = {}) {
     const s = topSitting();
     const r = s?.sitting?.ride ?? null;
     viewport.bodyRide?.(s && r && typeof r === "object" ? s.stage.scope.rideSpec(r) : null);
+    // the projection is Look's: any other body looks in perspective
+    viewport.bodyPerspective?.(!!s);
   }
 
   /** Hold a tool for an extension of a stage: its declaration ({ command?, name, handKind?, keys, pointer }) and its input (already the stage's). → put, or null (no router, or refused) */
