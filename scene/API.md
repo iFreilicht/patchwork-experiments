@@ -62,7 +62,7 @@ Each extension's own; what it acquires through it goes when it stops. Everything
 | `worldOf(id)`, `nameOf(id)` | its drawn matrix; its displayed name |
 | `addObject(url, o)` | → a change function with its new object's `id` |
 | `display(id, o)` → release | **Display** (below) |
-| `pick(x, y, o?)`, `raycast(origin, dir, o?)` | → `{ id, point, normal, distance }` or null; `{ ground?, snapPx? }`; `{ far?, skip(id)? }` |
+| `pick(x, y, o?)`, `raycast(origin, dir, o?)` | → `{ id, point, normal, distance }` or null; `{ ground?, snapPx? }`; `{ far?, skip(id)? }`; a texture's clear texels are no surface (README, "GLB conventions") |
 | `ray(x, y)` | → `{ origin, dir }` or null: the ray an event at that port point carries, for a point no event carries |
 | `project(p)`, `look()` | → `{ x, y, visible }` (port px); the pointer's hit, the eye ray's under lock |
 | `camera` | `get()` → `{ position, target, fov, up }`; `set(cam)`; `frame(box)`; `hold()` → release; `touched()`; `onEnd(fn)` |
