@@ -324,6 +324,9 @@ CONVENTIONS.md.
   0.71 × the connectors' closest spacing in plan (x, z), so a lone connector
   reaches nothing. The scene reads it once (`src/shared/connectors.js`), and every
   reader takes it from `content(id).extras.snapRadius`.
+- **Textures:** a material that shows its texture's alpha (`blend`, or a
+  mask) is picked only where its texels are drawn: a click on a clear one
+  goes through to what lies behind (`src/stage/alpha-pick.js`).
 - **Legend:** `extras.legend = { title, unit, min, max, stops }` on a mesh,
   2–32 `#rrggbb` stops, draws a colour bar.
 - **Shadows:** a mesh whose node's `extras.receiveShadow` is `false` casts

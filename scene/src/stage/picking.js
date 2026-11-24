@@ -5,6 +5,7 @@
 
 import { Matrix3, Matrix4, Plane, Vector2, Vector3 } from "three";
 import { buildBVH, wantsBVH } from "./pick-accel.js";
+import { opaqueAt } from "./alpha-pick.js";
 
 const v3 = (a) => (Array.isArray(a) ? new Vector3(Number(a[0]) || 0, Number(a[1]) || 0, Number(a[2]) || 0) : new Vector3().copy(a));
 
@@ -69,9 +70,12 @@ export function hitOf(h, ray) {
   return { id: objectIdOf(h.object), point: h.point.toArray(), normal, distance: h.distance };
 }
 
-/** The nearest drawn hit among `targets` for the raycaster as it's aimed (that `accept` takes, if given). */
+/**
+ * The nearest drawn hit among `targets` for the raycaster as it's aimed (that `accept` takes, if given).
+ * A texture's clear texels aren't drawn: the ray goes on through them (../alpha-pick.js).
+ */
 export function nearestHit(raycaster, targets, accept = null) {
-  for (const h of raycaster.intersectObjects(targets, true)) if (drawn(h.object) && (!accept || accept(h))) return h;
+  for (const h of raycaster.intersectObjects(targets, true)) if (drawn(h.object) && opaqueAt(h) && (!accept || accept(h))) return h;
   return null;
 }
 
