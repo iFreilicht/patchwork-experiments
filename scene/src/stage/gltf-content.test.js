@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { encodeGLB, computeNormals, parseGLB, MODE } from "../glb.js";
 import { authoredMaterials, collapseInstances, dequantizePositions, loadGLTF, localParts, prepareGLB, prepareMaterials } from "./gltf-content.js";
-import { Box3, Matrix4, Group } from "three";
+import { Box3, Matrix4, Group, Mesh, MeshBasicMaterial, PlaneGeometry, Texture } from "three";
 import { nearestScreenVertex } from "./picking.js";
 import { composeMatrix } from "../shared/transform.js";
 import { yawOfEuler } from "../shared/connectors.js";
 import { AT, FORMS, NODES, axesOf, connectorCases, sameYaw } from "../test/connector-cases.js";
+import { ALPHA_MIN } from "./alpha-pick.js";
 
 // Two unmodified files from solander38.com (CC BY 4.0, Rising Tide Research
 // Foundation; see test/fixtures/README.md): EXT_meshopt_compression +
@@ -90,6 +91,18 @@ describe("gltf content", () => {
     expect(byMesh.painted.userData.useThemeColor).toBe(false);
     expect(authoredMaterials(gltf.parser).has(byMesh.painted)).toBe(true);
     expect(mats.length).toBe(3);
+  });
+
+  it("discards a blended picture's clear texels, so they hide nothing drawn after them; leaves other materials' alphaTest alone", () => {
+    const root = new Group();
+    const mesh = (name, material) => root.add(Object.assign(new Mesh(new PlaneGeometry(), material), { name }));
+    mesh("picture", new MeshBasicMaterial({ map: new Texture(), transparent: true }));
+    mesh("masked", new MeshBasicMaterial({ map: new Texture(), transparent: true, alphaTest: 0.5 }));
+    mesh("opaque", new MeshBasicMaterial({ map: new Texture() }));
+    mesh("glass", new MeshBasicMaterial({ transparent: true, opacity: 0.5 }));
+    prepareMaterials(root, null);
+    const by = Object.fromEntries(root.children.map((o) => [o.name, o.material.alphaTest]));
+    expect(by).toEqual({ picture: ALPHA_MIN / 255, masked: 0.5, opaque: 0, glass: 0 });
   });
 
   it("keeps an authored colour on LINES primitives, with and without vertex colours (Line/Points materials are derived)", async () => {
