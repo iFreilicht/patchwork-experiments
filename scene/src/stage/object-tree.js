@@ -14,9 +14,10 @@ const stageOf = (key) => parseKey(key)?.n ?? 0;
 
 /**
  * A tree under `root` (a three Group); `changed()` whenever what's shown or
- * where moves (a removal, a pose).
+ * where moves (a removal, a pose); `wide` (./wide-lines.js createWide) holds
+ * the wide copies of its objects' lines, which go with them.
  */
-export function createObjectTree({ root, changed = () => {} }) {
+export function createObjectTree({ root, changed = () => {}, wide = null }) {
   /** key → entry */
   const entries = new Map();
   /** key → a held local transform, shown instead of the doc's */
@@ -116,6 +117,7 @@ export function createObjectTree({ root, changed = () => {} }) {
       // (and a link's doc, hung in its body: its stage closes on its own)
       for (const child of [...entry.body.children]) if (entries.get(child.userData?.objectId)?.group === child) root.add(child);
       removePlaceholder(entry);
+      wide?.drop(entry);
       disposeObject(entry.body);
       entry.group.removeFromParent();
       entries.delete(id);

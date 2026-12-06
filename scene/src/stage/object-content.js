@@ -12,7 +12,7 @@
 // displayed), and an outline when one is asked for. Functions of one entry.
 
 import { Box3, BufferGeometry, Color, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Vector3 } from "three";
-import { LineMaterial, LineSegments2, LineSegmentsGeometry } from "./wide-lines.js";
+import { disposeWide, LineMaterial, LineSegments2, LineSegmentsGeometry } from "./wide-lines.js";
 import { prepareGLB } from "./gltf-content.js";
 import { layerShown, layerStates } from "../layers.js";
 
@@ -64,6 +64,7 @@ export function newEntry(id) {
     group,
     body,
     content: null,
+    wide: [], // the wide copies of its GLB's lines (./wide-lines.js), drawn outside the content
     gen: 0,
     display: null,
     parentId: null,
@@ -181,7 +182,8 @@ function drawOutline(entry) {
 }
 
 /**
- * Swap a GLB's bytes into an object: prepared (prepareGLB), changed by
+ * Swap a GLB's bytes into an object: prepared (prepareGLB; its wide lines
+ * go to `wide`, createWide's), changed by
  * `adapt(prepared)` if given, its shaders compiled (`compile(content)`, a promise: off the main thread where the
  * browser can, KHR_parallel_shader_compile, so a new material doesn't stall
  * the first frame it appears in), then put in the body in place of what was
@@ -192,13 +194,14 @@ function drawOutline(entry) {
  * newer swap or a removal overtook it, it's dropped.
  * @returns {Promise<{ prepareMs: number, compileMs: number, attachMs: number, triangles: number } | null>} what it took, or null: dropped
  */
-export async function swapGLB(entry, bytes, { compile, stale, compiling, themeColor, adapt }) {
+export async function swapGLB(entry, bytes, { compile, stale, compiling, themeColor, adapt, wide = null }) {
   const t0 = performance.now();
   const prepared = await prepareGLB(bytes);
   adapt?.(prepared);
   const t1 = performance.now();
   if (stale()) {
     disposeObject(prepared.content);
+    disposeWide(prepared.wide);
     return null;
   }
   compiling.add(prepared.content);
@@ -210,19 +213,24 @@ export async function swapGLB(entry, bytes, { compile, stale, compiling, themeCo
   const t2 = performance.now();
   const mine = compiling.delete(prepared.content);
   if (stale()) {
-    if (mine) disposeObject(prepared.content);
+    if (mine) {
+      disposeObject(prepared.content);
+      disposeWide(prepared.wide);
+    }
     return null;
   }
-  attachContent(entry, prepared, themeColor());
+  attachContent(entry, prepared, themeColor(), wide);
   return { prepareMs: +(t1 - t0).toFixed(1), compileMs: +(t2 - t1).toFixed(1), attachMs: +(performance.now() - t2).toFixed(1), triangles: prepared.stats.triangles };
 }
 
 /** Put a prepared GLB in the body in place of what was there, which is disposed, with its layers, outline and materials as displayed. */
-function attachContent(entry, prepared, themeColor) {
+function attachContent(entry, prepared, themeColor, wide) {
   if (entry.content) {
     entry.content.removeFromParent();
     disposeObject(entry.content);
   }
+  if (wide) wide.set(entry, prepared.wide);
+  else disposeWide(prepared.wide);
   entry.content = prepared.content;
   entry.materials = prepared.materials;
   entry.extras = contentExtras(prepared);

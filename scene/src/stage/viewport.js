@@ -20,6 +20,7 @@ import { createLights, drawAtmosphere } from "./draw-atmosphere.js";
 import { aimShadow, castShadows, fitShadow, SHADOW_MAP } from "./shadows.js";
 import { contentOf, disposeObject, display, placeholderLook, setHint, setOutline, swapGLB } from "./object-content.js";
 import { createObjectTree } from "./object-tree.js";
+import { createWide } from "./wide-lines.js";
 import { depthRange, nearestClear, orthographicRange, sceneDepth } from "./clearance.js";
 import { createCamera, toBox3 } from "./camera.js";
 import { aimRay, bvhQueue, castRay, pickAt, projectPoint, screenOf } from "./picking.js";
@@ -171,13 +172,16 @@ export class Viewport {
     this.camera.position.set(2.5, 2, 3.5);
     this.scene.add(this.camera);
     this.lights = createLights(this.scene, this.camera);
+    // GLBs' wide lines (./wide-lines.js): drawn from here, outside the content, each following its line
+    this.wide = createWide();
+    this.scene.add(this.wide.group);
     this.content = new Group();
     this.content.name = "objects";
     // extensions' world groups, drawn with (and depth-tested against) the objects
     this.widgets = new Group();
     this.widgets.name = "widgets";
     this.scene.add(this.content, this.widgets);
-    this.tree = createObjectTree({ root: this.content, changed: () => this.contentChanged() });
+    this.tree = createObjectTree({ root: this.content, changed: () => this.contentChanged(), wide: this.wide });
     // The on-top pass: extensions' onTop groups, drawn after the main pass
     // over a cleared depth buffer, so they're depth-tested among themselves
     // but never hidden by an object. Its own light rig, so a lit widget isn't
@@ -339,6 +343,7 @@ export class Viewport {
     r.setViewport(0, 0, this.size.w, this.size.h);
     r.autoClear = true;
     r.info.reset();
+    this.wide.follow();
     r.render(this.scene, this.camera);
     const info = r.info;
     this.stats = {
@@ -593,6 +598,7 @@ export class Viewport {
       stale: () => entry.gen !== gen || this.objects.get(id) !== entry || !this.ok,
       compiling: this.compiling,
       themeColor: () => color(this.theme.object),
+      wide: this.wide,
       // before its shaders compile: a picture drawn for one scheme recolours itself in the other
       adapt: (prepared) => {
         for (const m of prepared.materials) if (drawnFor(m)) adaptToScheme(m, this.schemeUniforms[drawnFor(m)]);
@@ -746,6 +752,7 @@ export class Viewport {
     this.renderer.forceContextLoss?.();
     this.canvas.remove();
     this.labels.dispose();
+    this.wide.clear();
     this.objects.clear();
     this.poses.clear();
     this.layers.clear();
