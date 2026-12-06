@@ -25,6 +25,7 @@ import { createCamera, toBox3 } from "./camera.js";
 import { aimRay, bvhQueue, castRay, pickAt, projectPoint, screenOf } from "./picking.js";
 import { addLayer, followLayers, layerMeshes, removeLayers, widgetAt } from "./widget-layers.js";
 import { LabelLayer } from "./labels.js";
+import { adaptToScheme, drawnFor } from "./scheme-recolour.js";
 import { createRides } from "./ride.js";
 import { realTime } from "./time.js";
 
@@ -115,6 +116,11 @@ export class Viewport {
 
   /** Everything that doesn't need WebGL or a scene graph. The labels exist even when WebGL doesn't, so syncing them is always safe. */
   initState() {
+    /**
+     * scheme → the uniform every picture drawn for it shares: 1 while the
+     * viewer's scheme is the other one, so it's recoloured (../scheme-recolour.js)
+     */
+    this.schemeUniforms = { light: { value: 0 }, dark: { value: 0 } };
     /** owner → Set of its world-layer groups (widget-layers.js) */
     this.layers = new Map();
     /** owner → Box3 the near plane must not cut (setExtent) */
@@ -207,6 +213,12 @@ export class Viewport {
     // native controls (selects, checkboxes) in the stage follow Patchwork's theme, not the OS's
     const scheme = colorSchemeOf(this.theme.bg);
     if (this.themeRoot?.style && this.themeRoot.style.colorScheme !== scheme) this.themeRoot.style.colorScheme = scheme;
+    this.applyScheme(scheme);
+  }
+
+  /** The viewer's colour scheme ("light" or "dark"): a picture drawn for the other one is recoloured for it. */
+  applyScheme(scheme) {
+    for (const [drawn, u] of Object.entries(this.schemeUniforms)) u.value = drawn !== scheme ? 1 : 0;
   }
 
   /** What shows where nothing is drawn: the atmosphere's (clearColourOf), else the theme's background. */
@@ -552,6 +564,10 @@ export class Viewport {
       stale: () => entry.gen !== gen || this.objects.get(id) !== entry || !this.ok,
       compiling: this.compiling,
       themeColor: () => color(this.theme.object),
+      // before its shaders compile: a picture drawn for one scheme recolours itself in the other
+      adapt: (prepared) => {
+        for (const m of prepared.materials) if (drawnFor(m)) adaptToScheme(m, this.schemeUniforms[drawnFor(m)]);
+      },
     });
     if (!took) return;
     if (this.shadows) castShadows(entry.content, true);
