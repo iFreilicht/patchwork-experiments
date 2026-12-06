@@ -12,9 +12,7 @@
 // displayed), and an outline when one is asked for. Functions of one entry.
 
 import { Box3, BufferGeometry, Color, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Vector3 } from "three";
-import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
-import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
-import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { LineMaterial, LineSegments2, LineSegmentsGeometry } from "./wide-lines.js";
 import { prepareGLB } from "./gltf-content.js";
 import { layerShown, layerStates } from "../layers.js";
 

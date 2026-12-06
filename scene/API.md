@@ -11,7 +11,7 @@ What is a stage's (its doc, content, space, camera, bodies, presence, flush) it 
 
 | Member | |
 |---|---|
-| `id`, `signal`, `repo`, `registry`, `THREE` | as `api`'s |
+| `id`, `signal`, `repo`, `registry`, `THREE`, `wideLines` | as `api`'s |
 | `port`, `root`, `overlay`, `style`, `listen`, `popover` | as `api`'s, for its whole life |
 | `now`, `after`, `loop`, `afterRender`, `invalidate` | as `api`'s, for its whole life |
 | `url` | the outermost doc's |
@@ -70,7 +70,7 @@ Each extension's own; what it acquires through it goes when it stops. Everything
 | | `ride(id, { at?, turn?, rise?, tilt? })` → off: a base ride, the latest applying while the top body has none (I8) |
 | `body` | `enter(id, place)`, `leave()`, `eye()` → `{ position, direction }`: STAGE.md, "Bodies" |
 | `hold(tool, input)` → put, `popover(close)` → release | STAGE.md, "Hands": a tool held directly; an open menu or dialog |
-| `THREE`, `world({ onTop? })` | a `Group` whose meshes are its widgets; one under `userData.noPick` is never a widget |
+| `THREE`, `wideLines`, `world({ onTop? })` | the scene's three.js, which whatever it draws must be made with, and its wide lines (`{ LineSegmentsGeometry, LineMaterial, LineSegments2 }`, `src/stage/wide-lines.js`: WebGL's own are one pixel wide); a `Group` whose meshes are its widgets; one under `userData.noPick` is never a widget |
 | `labels()` | `{ set(items) }`: each `{ key, text, rank?, className?, data?, onPointerDown? }` and, first given, |
 | | `place({ project, w, h })` → `{ x, y, leader? }`, `screen` (port px), `on` (+ `offset`), `at()`, `position` |
 | `extent(box)` | the depth range and the shadows fit it too (what its world groups draw beyond any object) |
