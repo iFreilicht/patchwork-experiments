@@ -1410,3 +1410,55 @@ doc's cheap param rebuilds fast. An enum option's `group` makes an
 known kind, plain options; an enum needs one); one that throws is the
 metadata's. Staleness still compares stored values: a change to a doc's
 specs comes with a change to the doc.
+
+### 2026-11-24 — Textures in the kit's GLB encoder (glb.js v5)
+
+A picture on a surface (a drawing's page on its plane, CAD's canvases) needs
+a texture, which the encoder couldn't write. A primitive now takes `uvs`
+(TEXCOORD_0, (0, 0) the image's top left) and `texture: { image, mimeType,
+smooth?, repeat? }`, a PNG or JPEG (glTF's core types) stored in the BIN
+chunk and used as the base colour; one image given twice is stored once. A
+PNG's alpha shows with `blend`. The scene's loader (GLTFLoader) draws them
+already, and `prepareMaterials` keeps an authored material's map. Copied to
+every kit copy (`check-kit.mjs --fix`).
+
+### 2026-11-24 — Picking through a texture's clear texels
+
+A drawing in a scene is a textured quad, mostly transparent, and a click on
+its clear parts hit the quad instead of the body behind it. `nearestHit`,
+which every pick and raycast goes through, now passes over a hit whose
+material shows its texture's alpha (transparent, or alphaTest) where the
+texel under it and every one beside it is clear (`src/stage/alpha-pick.js`; the
+ring of neighbours keeps a thin stroke clickable). The alpha is read once
+per texture image, at most 2048 texels a side, and kept; what can't be read
+(not loaded yet, no canvas) counts as drawn.
+
+### 2026-11-24 — Pictures recoloured for the viewer's colour scheme
+
+A drawing is built once, light, for every viewer; on a dark scene its black
+ink nearly vanished. A material may now say what its texture was drawn for,
+`extras.colorScheme: "light" | "dark"` (the kit's encoder, v6, writes a
+primitive's `materialExtras`), and a viewer of the other scheme sees it
+recoloured in its shader (`src/stage/scheme-recolour.js`): in OKLab, what has
+little chroma has its lightness mirrored, L' = min(1.25 − L, 1), as
+Chromium's auto dark mode does in Lab, and what is saturated keeps its
+lightness, chroma 0.03 to 0.16 blending the two. Fitted against tldraw's
+own light and dark palettes, which keep saturated strokes and flip ink and
+pale fills: median ΔE·100 4.9 over its 60 shape colours, where Chromium's
+flip alone darkens yellow and the light colours (ΔE 22–55). One uniform per
+scheme per viewport, set as the theme is read, so switching schemes needs no
+recompile; the patch goes in before the GLB's shaders compile. Checked in
+headless Chromium (SwiftShader): the GLSL compiles and gives the JS mirror's
+colours.
+
+### 2026-11-24 — A picture's clear texels hide nothing
+
+A drawing's quad hid a selection's box behind its clear parts: glTF's BLEND
+turns depth writes off in GLTFLoader, but `applyMaterials` writes depth for
+anything fully opaque, so the quad's whole rectangle filled the depth
+buffer and whatever is drawn after it (the box's lines, other transparent
+things) failed the depth test there. `prepareMaterials` now gives a blended
+material with a map an `alphaTest` at the bar picking uses (`ALPHA_MIN`), so
+its clear texels are discarded: they write neither colour nor depth, and
+what is drawn keeps its depth. Checked in headless Chromium: a line drawn
+after the picture shows through its clear texels with it, and not without.

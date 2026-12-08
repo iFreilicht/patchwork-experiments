@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster } from "three";
+import { BoxGeometry, DataTexture, DoubleSide, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Raycaster } from "three";
 import { castRay, pickAt, projectPoint } from "./picking.js";
 
 const r6 = (a) => a.map((v) => Math.round(v * 1e6) / 1e6 + 0);
@@ -41,6 +41,26 @@ describe("picking", () => {
     expect(pick(cam, [near, far], 100, 50).id).toBe("far");
     // nothing there
     expect(pick(cam, [near, far], 100, 0)).toBe(null);
+  });
+
+  it("goes through a texture's clear texels to what lies behind (a drawing on a plane)", () => {
+    const behind = body("behind", [0, 0, -3], 4);
+    // a 4 m square in front, its texture's left half clear and its right half drawn
+    const data = new Uint8Array(16 * 4);
+    for (let i = 8; i < 16; i++) data[i * 4 + 3] = 255;
+    const drawing = new Group();
+    drawing.userData.objectId = "drawing";
+    drawing.position.set(0, 0, 1);
+    drawing.add(new Mesh(new PlaneGeometry(4, 4), new MeshBasicMaterial({ map: new DataTexture(data, 16, 1), transparent: true })));
+    drawing.updateMatrixWorld(true);
+    const cam = camera([0, 0, 10]);
+    const at = (x) => projectPoint(cam, SIZE, [x, 0, 1]);
+    expect(pick(cam, [drawing, behind], at(1).x, at(1).y).id).toBe("drawing");
+    expect(pick(cam, [drawing, behind], at(-1).x, at(-1).y).id).toBe("behind");
+    // a ray, too: walking, carrying and verbs see through it the same
+    const rc = new Raycaster();
+    expect(castRay(rc, [drawing, behind], [-1, 0, 10], [0, 0, -1]).id).toBe("behind");
+    expect(castRay(rc, [drawing, behind], [1, 0, 10], [0, 0, -1]).id).toBe("drawing");
   });
 
   it("snaps to a vertex within snapPx when asked, also one the ray misses by a hair", () => {

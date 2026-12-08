@@ -183,8 +183,8 @@ function drawOutline(entry) {
 }
 
 /**
- * Swap a GLB's bytes into an object: prepared (prepareGLB), its shaders
- * compiled (`compile(content)`, a promise: off the main thread where the
+ * Swap a GLB's bytes into an object: prepared (prepareGLB), changed by
+ * `adapt(prepared)` if given, its shaders compiled (`compile(content)`, a promise: off the main thread where the
  * browser can, KHR_parallel_shader_compile, so a new material doesn't stall
  * the first frame it appears in), then put in the body in place of what was
  * there. While it compiles it's in `compiling`, so whoever disposes the
@@ -194,9 +194,10 @@ function drawOutline(entry) {
  * newer swap or a removal overtook it, it's dropped.
  * @returns {Promise<{ prepareMs: number, compileMs: number, attachMs: number, triangles: number } | null>} what it took, or null: dropped
  */
-export async function swapGLB(entry, bytes, { compile, stale, compiling, themeColor }) {
+export async function swapGLB(entry, bytes, { compile, stale, compiling, themeColor, adapt }) {
   const t0 = performance.now();
   const prepared = await prepareGLB(bytes);
+  adapt?.(prepared);
   const t1 = performance.now();
   if (stale()) {
     disposeObject(prepared.content);
