@@ -3,7 +3,7 @@
 // the pick acceleration (./pick-accel.js) in idle time. Functions of the
 // camera, raycaster and meshes they're handed; nearestScreenVertex is pure.
 
-import { Matrix3, Matrix4, Plane, Vector2, Vector3 } from "three";
+import { Matrix3, Matrix4, Plane, Raycaster, Vector2, Vector3 } from "three";
 import { buildBVH, wantsBVH } from "./pick-accel.js";
 import { opaqueAt } from "./alpha-pick.js";
 
@@ -21,10 +21,20 @@ export function drawn(o) {
   return true;
 }
 
-/** Aim `raycaster` through a port-local point of a port `size` ({ w, h }) px; returns it. */
+/**
+ * Where a port ray starts along itself, from the eye's plane: an orthographic
+ * camera's near plane may lie behind it (clearance.js orthographicRange), and
+ * three starts its ray on the eye's plane, so a ray starts there instead,
+ * for whatever is drawn to be hit. Otherwise 0.
+ */
+export const rayStartOf = (camera) => (camera.isOrthographicCamera && camera.near < 0 ? camera.near : 0);
+
+/** Aim `raycaster` through a port-local point of a port `size` ({ w, h }) px (from `rayStartOf` the camera); returns it. */
 export function aimRay(raycaster, camera, size, x, y) {
   camera.updateMatrixWorld();
   raycaster.setFromCamera(new Vector2((x / size.w) * 2 - 1, -(y / size.h) * 2 + 1), camera);
+  const start = rayStartOf(camera);
+  if (start) raycaster.ray.origin.addScaledVector(raycaster.ray.direction, start);
   raycaster.far = Infinity;
   return raycaster;
 }
@@ -52,9 +62,10 @@ export function projectPoint(camera, size, p) {
 /**
  * A raycaster hit as the stage hands it out. The normal is the hit face's,
  * in world, turned toward where the ray came from (meshes are double
- * sided); null for lines and points.
+ * sided); null for lines and points. `start`: how far along the ray its
+ * origin lies from the eye's plane (rayStartOf): the distance is from there.
  */
-export function hitOf(h, ray) {
+export function hitOf(h, ray, start = 0) {
   let normal = null;
   if (h.face?.normal) {
     const m = h.object.matrixWorld.clone();
@@ -67,7 +78,7 @@ export function hitOf(h, ray) {
     if (n.dot(ray.direction) > 0) n.negate();
     normal = n.toArray();
   }
-  return { id: objectIdOf(h.object), point: h.point.toArray(), normal, distance: h.distance };
+  return { id: objectIdOf(h.object), point: h.point.toArray(), normal, distance: h.distance + start };
 }
 
 /**
@@ -131,7 +142,9 @@ export function nearestVertex(cam, targets, sx, sy, maxPx, rect, maxDepth) {
   // Cull before scanning vertices: skip any piece whose bounding sphere
   // can't come within maxPx of the cursor (or lies past maxDepth). Scanning
   // every vertex of every shown object costs tens of ms at a few million.
-  const fPx = rect.height / 2 / Math.tan((cam.fov * Math.PI) / 360);
+  const fPx = cam.isPerspectiveCamera ? rect.height / 2 / Math.tan((cam.fov * Math.PI) / 360) : 0;
+  // orthographic: pixels per metre wherever it is
+  const ortho = cam.isOrthographicCamera ? (rect.height * cam.zoom) / (cam.top - cam.bottom) : 0;
   const view = cam.matrixWorldInverse;
   const centre = new Vector3();
   const far = (o, m, px) => {
@@ -143,6 +156,10 @@ export function nearestVertex(cam, targets, sx, sy, maxPx, rect, maxDepth) {
     centre.copy(bs.center).applyMatrix4(m);
     if (Math.hypot(centre.x - eye[0], centre.y - eye[1], centre.z - eye[2]) - r > maxDepth) return true;
     centre.applyMatrix4(view);
+    if (ortho) {
+      const b = r * ortho;
+      return Math.abs(rect.width / 2 + centre.x * ortho - sx) > b + px || Math.abs(rect.height / 2 - centre.y * ortho - sy) > b + px;
+    }
     const cz = -centre.z;
     if (cz + r < 0) return true; // all behind the camera
     if (cz - r <= 1e-6) return false; // around the camera: can't tell
@@ -155,7 +172,12 @@ export function nearestVertex(cam, targets, sx, sy, maxPx, rect, maxDepth) {
   // For a mesh that has its pick BVH (built in idle time after it loads),
   // visit only the triangles in BVH nodes that come within the snap
   // distance of the pick ray, not every vertex.
-  const dir = new Vector3((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1, 0.5).unproject(cam).sub(cam.position).normalize();
+  // the ray through the point: from the eye in perspective; orthographic, parallel, from the near plane
+  const aim = new Raycaster();
+  aim.setFromCamera(new Vector2((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1), cam);
+  if (ortho && cam.near < 0) aim.ray.origin.addScaledVector(aim.ray.direction, cam.near);
+  const dir = aim.ray.direction.clone();
+  const from = aim.ray.origin.toArray();
   const c = new Vector3();
   const size = new Vector3();
   const viaBVH = (bvh, m, mw, limit) => {
@@ -180,14 +202,14 @@ export function nearestVertex(cam, targets, sx, sy, maxPx, rect, maxDepth) {
       intersectsBounds: (box) => {
         box.getCenter(c).applyMatrix4(model);
         const r = (box.getSize(size).length() / 2) * scaleMax;
-        const vx = c.x - eye[0], vy = c.y - eye[1], vz = c.z - eye[2];
+        if (Math.hypot(c.x - eye[0], c.y - eye[1], c.z - eye[2]) - r > maxDepth) return false;
+        const vx = c.x - from[0], vy = c.y - from[1], vz = c.z - from[2];
         const dist = Math.hypot(vx, vy, vz);
-        if (dist - r > maxDepth) return false;
         const t = vx * dir.x + vy * dir.y + vz * dir.z;
         if (t + r < 0) return false;
         const perp = Math.sqrt(Math.max(0, dist * dist - t * t));
-        // a pixel off the ray at distance D is at least D / fPx away from it
-        return perp <= r + ((dist + r) * limit * 1.1) / fPx;
+        // a pixel off the ray at distance D is at least D / fPx away from it; orthographic, 1 / ortho anywhere
+        return perp <= r + (ortho ? (limit * 1.1) / ortho : ((dist + r) * limit * 1.1) / fPx);
       },
       intersectsTriangle: (tri) => {
         test(tri.a);
@@ -238,13 +260,15 @@ export function nearestVertex(cam, targets, sx, sy, maxPx, rect, maxDepth) {
  * one's surface, or, with snapPx, the nearest vertex within that many px
  * (one on the silhouette beside the hit face counts too), or, with ground,
  * the y = 0 plane. Line and point objects are hit within 5 px at
- * `focusDistance` (how far ahead the camera looks).
+ * `focusDistance` (how far ahead the camera looks), as the perspective
+ * camera with field of view `fov` (default the camera's) sees it there, in
+ * either projection.
  * @returns {{ id: string | null, point: number[], normal: number[] | null, distance: number, snapped: boolean, ground?: true } | null}
  */
-export function pickAt({ raycaster, camera, size, targets, focusDistance }, x, y, { ground = false, snapPx = 0 } = {}) {
+export function pickAt({ raycaster, camera, size, targets, focusDistance, fov = camera.fov }, x, y, { ground = false, snapPx = 0 } = {}) {
   const rect = { width: size.w, height: size.h };
   const rc = aimRay(raycaster, camera, size, x, y);
-  const worldPerPx = (2 * focusDistance * Math.tan((camera.fov * Math.PI) / 360)) / rect.height;
+  const worldPerPx = (2 * focusDistance * Math.tan((fov * Math.PI) / 360)) / rect.height;
   rc.params.Line.threshold = worldPerPx * 5;
   rc.params.Points.threshold = worldPerPx * 5;
   const eye = camera.position;
@@ -252,7 +276,7 @@ export function pickAt({ raycaster, camera, size, targets, focusDistance }, x, y
 
   const hit = nearestHit(rc, targets);
   if (hit) {
-    const out = hitOf(hit, rc.ray);
+    const out = hitOf(hit, rc.ray, rayStartOf(camera));
     if (!(snapPx > 0)) return { ...out, snapped: false };
     let point = null;
     let best = snapPx;

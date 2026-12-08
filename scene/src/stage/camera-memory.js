@@ -1,7 +1,7 @@
 // The camera each viewer keeps of a scene (API.md, "The camera": saved per
 // viewer, else the doc's `view.start.home`): kept in this browser's storage
 // under the outermost doc's URL, written a moment after the viewer's own
-// orbit stops (a Frame, the autoframe's too, isn't kept, so a scene opened
+// orbit stops or its projection switches (a Frame, the autoframe's too, isn't kept, so a scene opened
 // again still frames what it has then), and put back as the view opens.
 
 /** How long after the orbit stops the camera is saved (ms). */
@@ -9,12 +9,13 @@ const SAVE_MS = 500;
 
 const isVec3 = (v) => Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((n) => Number.isFinite(Number(n)));
 
-/** A camera as saved (position, target, fov?), checked; null if it isn't one. Pure. */
+/** A camera as saved (position, target?, fov?, projection?), checked; null if it isn't one. Pure. */
 export function cleanCamera(c) {
   if (!c || typeof c !== "object" || !isVec3(c.position)) return null;
   const out = { position: c.position.slice(0, 3).map(Number) };
   if (isVec3(c.target)) out.target = c.target.slice(0, 3).map(Number);
   if (Number.isFinite(Number(c.fov)) && c.fov != null) out.fov = Number(c.fov);
+  if (c.projection === "orthographic" || c.projection === "perspective") out.projection = c.projection;
   return out;
 }
 
@@ -55,7 +56,7 @@ export function createCameraMemory({ viewport, url, later, live }) {
   let placed = false;
   let timer = null;
   const off = viewport.onCameraEnd((_, how) => {
-    if (how !== "orbit") return;
+    if (how !== "orbit" && how !== "projection") return;
     timer?.();
     timer = later(() => {
       timer = null;

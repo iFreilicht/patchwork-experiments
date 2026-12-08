@@ -11,7 +11,7 @@
 // input but the orbit's, and knows nothing about automerge: the stage
 // drives it from the scene doc.
 
-import { Color, DirectionalLight, Group, HemisphereLight, PerspectiveCamera, PMREMGenerator, Raycaster, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from "three";
+import { Color, DirectionalLight, Group, HemisphereLight, OrthographicCamera, PerspectiveCamera, PMREMGenerator, Raycaster, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { installLazyBVH } from "./pick-accel.js";
 import { colorSchemeOf, onThemeChange, readTheme } from "./theme.js";
@@ -20,7 +20,7 @@ import { createLights, drawAtmosphere } from "./draw-atmosphere.js";
 import { aimShadow, castShadows, fitShadow, SHADOW_MAP } from "./shadows.js";
 import { contentOf, disposeObject, display, placeholderLook, setHint, setOutline, swapGLB } from "./object-content.js";
 import { createObjectTree } from "./object-tree.js";
-import { depthRange, nearestClear, sceneDepth } from "./clearance.js";
+import { depthRange, nearestClear, orthographicRange, sceneDepth } from "./clearance.js";
 import { createCamera, toBox3 } from "./camera.js";
 import { aimRay, bvhQueue, castRay, pickAt, projectPoint, screenOf } from "./picking.js";
 import { addLayer, followLayers, layerMeshes, removeLayers, widgetAt } from "./widget-layers.js";
@@ -131,6 +131,8 @@ export class Viewport {
     this.afterHooks = new Set();
     this.themeListeners = new Set();
     this.cameraEndListeners = new Set();
+    /** told the projection whenever the camera switches (onProjection) */
+    this.projectionListeners = new Set();
     this.theme = readTheme();
     this.disposers = [];
     this.needsRender = true;
@@ -162,7 +164,10 @@ export class Viewport {
   /** The scene graph, lights and picking; no renderer needed. */
   initScene() {
     this.scene = new Scene();
-    this.camera = new PerspectiveCamera(45, this.size.w / this.size.h, 0.01, 1000);
+    // Two cameras, one drawing at a time (`this.camera`, the rig's choice, camera.js)
+    this.perspective = new PerspectiveCamera(45, this.size.w / this.size.h, 0.01, 1000);
+    this.orthographic = new OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
+    this.camera = this.perspective;
     this.camera.position.set(2.5, 2, 3.5);
     this.scene.add(this.camera);
     this.lights = createLights(this.scene, this.camera);
@@ -192,7 +197,25 @@ export class Viewport {
 
   /** The camera rig, its orbit on `dom` (the canvas). */
   initCamera(dom) {
-    this.rig = createCamera({ camera: this.camera, dom, rides: this.rides, worldOf: (id) => this.worldOf(id), invalidate: () => this.invalidate(), ended: (how) => this.endCamera(how) });
+    this.rig = createCamera({
+      perspective: this.perspective,
+      orthographic: this.orthographic,
+      dom,
+      size: () => this.size,
+      rides: this.rides,
+      worldOf: (id) => this.worldOf(id),
+      invalidate: () => this.invalidate(),
+      ended: (how) => this.endCamera(how),
+      swap: (prev, next) => {
+        this.scene.remove(prev);
+        this.scene.add(next);
+        next.add(this.lights.headlight);
+        this.camera = next;
+      },
+      projected: (projection) => {
+        for (const fn of [...this.projectionListeners]) fn(projection);
+      },
+    });
   }
 
   invalidate() {
@@ -251,9 +274,10 @@ export class Viewport {
     this.renderer.setSize(w, h, false);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
     this.size = { w, h };
+    this.perspective.aspect = w / h;
+    this.perspective.updateProjectionMatrix();
+    this.rig.fitOrtho();
     // Resizing clears the drawing buffer; draw now, before the browser paints,
     // rather than show a blank (or stretched) frame until the next tick.
     this.needsRender = false;
@@ -282,7 +306,12 @@ export class Viewport {
   fitDepth() {
     const held = this.rig.heldDepth;
     const { clear, known } = held?.near != null ? { clear: 0, known: false } : this.nearestClear(this.camera.position);
-    const { near, far } = depthRange({ dist: this.rig.focusDistance(), radius: this.fitted().depth.radius, clear, known, held });
+    const dist = this.rig.focusDistance();
+    const depth = this.fitted().depth;
+    let range = depthRange({ dist, radius: depth.radius, clear, known, held });
+    if (this.camera.isOrthographicCamera) range = orthographicRange(range, { sphere: depth.sphere, eye: this.camera.position, forward: this.forward(), dist, held });
+    const { near, far } = range;
+    this.rig.fitOrtho();
     if (this.camera.near !== near || this.camera.far !== far) {
       this.camera.near = near;
       this.camera.far = far;
@@ -596,7 +625,7 @@ export class Viewport {
   forward() {
     return this.camera.getWorldDirection(new Vector3());
   }
-  /** @returns {{ position: number[], target: number[], fov: number, up: number[] } | null} */
+  /** @returns {{ position: number[], target: number[], fov: number, up: number[], projection: string } | null} */
   getCamera() {
     return this.ok ? this.rig.get() : null;
   }
@@ -621,7 +650,24 @@ export class Viewport {
     if (this.ok) this.rig.bodyRide(spec);
     else this.rides.body(spec ?? null, null);
   }
-  /** Call fn(camera, how) when someone stops orbiting or zooming ("orbit") or frames something ("frame"); never while the camera is held. @returns {() => void} off */
+  /** What the camera shows now: "perspective" or "orthographic". */
+  get projection() {
+    return this.camera?.isOrthographicCamera ? "orthographic" : "perspective";
+  }
+  /** Show the scene in "perspective" or "orthographic", keeping the picture at the focus (camera.js). */
+  setProjection(projection) {
+    if (this.ok) this.rig.setProjection(projection);
+  }
+  /** A body other than Look is on top (true: it looks in perspective, whatever is chosen) or Look is (false). */
+  bodyPerspective(on) {
+    if (this.ok) this.rig.bodyPerspective(on);
+  }
+  /** Call fn(projection) whenever the camera switches projection (by choice, or a body's). @returns {() => void} off */
+  onProjection(fn) {
+    this.projectionListeners.add(fn);
+    return () => this.projectionListeners.delete(fn);
+  }
+  /** Call fn(camera, how) when someone stops orbiting or zooming ("orbit"), frames something ("frame") or switches projection ("projection"); never while the camera is held. @returns {() => void} off */
   onCameraEnd(fn) {
     this.cameraEndListeners.add(fn);
     return () => this.cameraEndListeners.delete(fn);
@@ -663,7 +709,7 @@ export class Viewport {
   /** What's under a port-local point (picking.js pickAt). */
   pick(x, y, opts) {
     if (!this.ok) return null;
-    return pickAt({ raycaster: this.raycaster, camera: this.camera, size: this.size, targets: this.tree.bodies(), focusDistance: this.rig.focusDistance() }, x, y, opts);
+    return pickAt({ raycaster: this.raycaster, camera: this.camera, size: this.size, targets: this.tree.bodies(), focusDistance: this.rig.focusDistance(), fov: this.perspective.fov }, x, y, opts);
   }
 
   /** The nearest shown object along a world ray, up to `far`; skip(id) → true leaves one out (picking.js castRay). */

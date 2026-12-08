@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi } from "vitest";
-import { Box3, Matrix4, PerspectiveCamera, Vector3 } from "three";
+import { Box3, Matrix4, OrthographicCamera, PerspectiveCamera, Vector3 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { createCamera, reseatTarget, resetOrbitMotion } from "./camera.js";
 import { createRides } from "./ride.js";
@@ -11,7 +11,18 @@ const r6 = (a) => a.map((v) => Math.round(v * 1e6) / 1e6 + 0);
 function rig(objects = {}) {
   const camera = new PerspectiveCamera(45, 2, 0.01, 1000);
   const ended = vi.fn();
-  const r = createCamera({ camera, dom: document.createElement("div"), rides: createRides(), worldOf: (id) => objects[id] ?? null, invalidate: () => {}, ended });
+  const r = createCamera({
+    perspective: camera,
+    orthographic: new OrthographicCamera(-1, 1, 1, -1, 0.01, 1000),
+    dom: document.createElement("div"),
+    size: () => ({ w: 200, h: 100 }),
+    rides: createRides(),
+    worldOf: (id) => objects[id] ?? null,
+    invalidate: () => {},
+    ended,
+    swap: () => {},
+    projected: () => {},
+  });
   return { camera, r, ended };
 }
 

@@ -65,7 +65,7 @@ Each extension's own; what it acquires through it goes when it stops. Everything
 | `pick(x, y, o?)`, `raycast(origin, dir, o?)` | → `{ id, point, normal, distance }` or null; `{ ground?, snapPx? }`; `{ far?, skip(id)? }`; a texture's clear texels are no surface (README, "GLB conventions") |
 | `ray(x, y)` | → `{ origin, dir }` or null: the ray an event at that port point carries, for a point no event carries |
 | `project(p)`, `look()` | → `{ x, y, visible }` (port px); the pointer's hit, the eye ray's under lock |
-| `camera` | `get()` → `{ position, target, fov, up }`; `set(cam)`; `frame(box)`; `hold()` → release; `touched()`; `onEnd(fn)` |
+| `camera` | `get()` → `{ position, target, fov, up, projection }`; `set(cam)` takes those too (`"perspective"` or `"orthographic"`: Look's, any other body looks in perspective; orthographic shows at the target what perspective shows from the same eye, a zoom moves the eye, its near plane may lie behind it, and its rays (`ray`, `pick`) are parallel and start there, distances still measured from the eye's plane); `frame(box)`; `hold()` → release; `touched()`; `onEnd(fn)` |
 | | `set({ position?, target?, quaternion?, fov?, near?, far? })`; `near`, `far` hold only while it is held |
 | | `ride(id, { at?, turn?, rise?, tilt? })` → off: a base ride, the latest applying while the top body has none (I8) |
 | `body` | `enter(id, place)`, `leave()`, `eye()` → `{ position, direction }`: STAGE.md, "Bodies" |
@@ -84,7 +84,7 @@ Each extension's own; what it acquires through it goes when it stops. Everything
 **The values.** `view.get()`: `selected`, `hovered` (its element or null; I10), `body` `{ id, label, ext, depth, lock,
 reach, keys, serial }`, `hands` `[{ ext, kind, name, keys, pointer, serial }]` (top last), `held` (its tools: `[{ ext,
 command, name, handKind, keys, pointer, serial }]`), `gesture` `{ owner, keys, serial }`, `pointer` `{ locked, lock,
-wanted, released, refused, touch }`, `escape` `{ layer, hint }`, `theme` (the stage's colours, `{ bg, fg, accent,
+wanted, released, refused, touch }`, `escape` `{ layer, hint }`, `projection` (the camera's), `theme` (the stage's colours, `{ bg, fg, accent,
 remote, muted, object }` in sRGB 0..1, another object each time the CSS changes), view plugins' values. `local.get()`:
 `running` `[{ id, scope }]`, `status` `{ [id]: { state, reason?, text, title } }`, `packages` `{ ask, loading, failed,
 missing }`. `channel.peers()`: `{ [session]: { viewer, body, held: [{ name }], at, keys } }`; `session` null in a pin. A

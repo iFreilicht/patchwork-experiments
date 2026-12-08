@@ -45,11 +45,22 @@ export function toBox3(box) {
 }
 
 /**
- * The rig on `camera`, its orbit listening on `dom`; `ended(how)` when
- * someone finishes moving it: an orbit or zoom ("orbit") or a Frame ("frame").
- * @param {{ camera: import("three").PerspectiveCamera, dom: HTMLElement, rides: ReturnType<import("./ride.js").createRides>, worldOf: (id: string) => number[] | null, invalidate: () => void, ended: (how: string) => void }} o
+ * The rig on two cameras, one drawing at a time (`camera`), its orbit
+ * listening on `dom`; `ended(how)` when someone finishes moving it: an orbit
+ * or zoom ("orbit"), a Frame ("frame") or a switch of projection
+ * ("projection"). The orthographic camera always shows at the focus what the
+ * perspective one shows there from the same eye (fitOrtho), so the eye's
+ * distance means the same in both: switching keeps the picture, and whatever
+ * measures from the eye (the depth range, a handle's size on the screen)
+ * still holds. Its zoom is folded into that distance (foldZoom): a zoom the
+ * orbit makes moves the eye, so that a view zoomed far out doesn't keep its
+ * eye close by. `swap(prev, next)` puts the camera that draws in the scene
+ * (before the orbit follows it), `projected(projection)` tells the camera has
+ * switched.
+ * @param {{ perspective: import("three").PerspectiveCamera, orthographic: import("three").OrthographicCamera, dom: HTMLElement, size: () => { w: number, h: number }, rides: ReturnType<import("./ride.js").createRides>, worldOf: (id: string) => number[] | null, invalidate: () => void, ended: (how: string) => void, swap: (prev: object, next: object) => void, projected: (projection: string) => void }} o
  */
-export function createCamera({ camera, dom, rides, worldOf, invalidate, ended }) {
+export function createCamera({ perspective, orthographic, dom, size, rides, worldOf, invalidate, ended, swap, projected }) {
+  let camera = perspective;
   const controls = new OrbitControls(camera, dom);
   controls.enableDamping = true;
   controls.dampingFactor = 0.15;
@@ -65,16 +76,85 @@ export function createCamera({ camera, dom, rides, worldOf, invalidate, ended })
   let touched = false;
 
   const forward = () => camera.getWorldDirection(new Vector3());
+  /** the viewer's choice of projection, Look's; any other body looks in perspective (bodyPerspective) */
+  let chosen = "perspective";
+  let bodyForcesPerspective = false;
 
-  /** @returns {{ position: number[], target: number[], fov: number, up: number[] }} (while held, target is straight ahead; up: the picture's, rolled as the camera is) */
+  /** How far ahead the orbit is looking (while held: how far it was). */
+  const focusDistance = () => (holds > 0 ? holdDistance : camera.position.distanceTo(controls.target));
+
+  /** The orthographic camera's box: the height the perspective camera sees at the focus, at the port's aspect. */
+  function fitOrtho() {
+    if (camera !== orthographic) return;
+    const { w: pw, h: ph } = size();
+    const h = focusDistance() * Math.tan((perspective.fov * Math.PI) / 360);
+    const w = h * (pw / ph);
+    if (orthographic.top === h && orthographic.right === w && orthographic.zoom === 1) return;
+    Object.assign(orthographic, { left: -w, right: w, top: h, bottom: -h, zoom: 1 });
+    orthographic.updateProjectionMatrix();
+  }
+
+  /** The orbit zoomed the orthographic camera: move its eye instead, to where it shows as much. */
+  function foldZoom() {
+    if (camera !== orthographic || orthographic.zoom === 1 || holds > 0) return;
+    const away = orthographic.position.clone().sub(controls.target);
+    const d = away.length() / orthographic.zoom;
+    orthographic.position.copy(controls.target).addScaledVector(away.normalize(), d);
+    orthographic.zoom = 1;
+    fitOrtho();
+    orthographic.updateMatrixWorld();
+  }
+
+  function applyProjection() {
+    const next = !bodyForcesPerspective && chosen === "orthographic" ? orthographic : perspective;
+    const prev = camera;
+    if (next === prev) return;
+    next.position.copy(prev.position);
+    next.quaternion.copy(prev.quaternion);
+    next.up.copy(prev.up);
+    next.near = prev.near;
+    next.far = prev.far;
+    swap(prev, next);
+    camera = next;
+    controls.object = next;
+    if (next === perspective) {
+      const { w, h } = size();
+      next.aspect = w / h;
+      next.updateProjectionMatrix();
+    }
+    fitOrtho();
+    next.updateMatrixWorld();
+    invalidate();
+    projected(camera.isOrthographicCamera ? "orthographic" : "perspective");
+  }
+
+  /**
+   * Show the scene in `projection` ("perspective" or "orthographic"), keeping
+   * the picture at the focus. It's Look's: a body other than Look looks in
+   * perspective whatever is chosen (bodyPerspective), and the choice applies
+   * again once Look is back.
+   */
+  function setProjection(projection) {
+    if (projection !== "perspective" && projection !== "orthographic") return;
+    const changed = projection !== chosen;
+    chosen = projection;
+    applyProjection();
+    // the viewer's camera changed as much as by an orbit (kept as theirs: view.js); never while held
+    if (changed) ended("projection");
+  }
+
+  /** @returns {{ position: number[], target: number[], fov: number, up: number[], projection: string }} (while held, target is straight ahead; up: the picture's, rolled as the camera is) */
   function get() {
     const position = camera.position.toArray();
     const target = holds > 0 ? reseatTarget(position, forward().toArray(), holdDistance) : controls.target.toArray();
     const up = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion).toArray();
-    return { position, target, fov: camera.fov, up };
+    return { position, target, fov: perspective.fov, up, projection: camera.isOrthographicCamera ? "orthographic" : "perspective" };
   }
 
-  controls.addEventListener("change", () => invalidate());
+  controls.addEventListener("change", () => {
+    foldZoom();
+    invalidate();
+  });
   controls.addEventListener("start", () => {
     touched = true;
   });
@@ -86,15 +166,16 @@ export function createCamera({ camera, dom, rides, worldOf, invalidate, ended })
    * the target in front of it. While held, it goes exactly where it's put
    * (quaternion, else looking at target), and near / far given here replace
    * the automatic ones until the last release.
-   * @param {{ position?, target?, quaternion?: number[] | Quaternion, fov?: number, near?: number, far?: number }} cam
+   * @param {{ position?, target?, quaternion?: number[] | Quaternion, fov?: number, near?: number, far?: number, projection?: string }} cam
    */
   function set(cam) {
     if (!cam) return;
+    if (cam.projection != null) setProjection(cam.projection);
     if (cam.position) camera.position.copy(v3(cam.position));
     const fov = Number(cam.fov);
-    if (cam.fov != null && Number.isFinite(fov) && fov !== camera.fov) {
-      camera.fov = Math.min(179, Math.max(1, fov));
-      camera.updateProjectionMatrix();
+    if (cam.fov != null && Number.isFinite(fov) && fov !== perspective.fov) {
+      perspective.fov = Math.min(179, Math.max(1, fov));
+      perspective.updateProjectionMatrix();
     }
     const q = cam.quaternion ? (Array.isArray(cam.quaternion) ? cam.quaternion.map(Number) : [cam.quaternion.x, cam.quaternion.y, cam.quaternion.z, cam.quaternion.w]) : null;
     const quat = q && q.length === 4 && q.every(Number.isFinite) ? q : null;
@@ -118,6 +199,9 @@ export function createCamera({ camera, dom, rides, worldOf, invalidate, ended })
       resetOrbitMotion(controls);
       controls.update();
     }
+    // the orthographic box follows the distance and the fov now, for picks before the next frame
+    fitOrtho();
+    camera.updateMatrixWorld();
     invalidate();
   }
 
@@ -127,8 +211,9 @@ export function createCamera({ camera, dom, rides, worldOf, invalidate, ended })
     if (!b || b.isEmpty()) b = new Box3(new Vector3(-0.5, 0, -0.5), new Vector3(0.5, 1, 0.5));
     const sphere = b.getBoundingSphere(new Sphere());
     const radius = Math.max(sphere.radius, 1e-4);
-    const fov = (camera.fov * Math.PI) / 180;
-    const fit = radius / Math.sin(Math.min(fov, fov * camera.aspect) / 2);
+    const fov = (perspective.fov * Math.PI) / 180;
+    const { w, h } = size();
+    const fit = radius / Math.sin(Math.min(fov, fov * (w / h)) / 2);
     let dir = holds > 0 ? forward().negate() : camera.position.clone().sub(controls.target);
     if (dir.lengthSq() < 1e-12) dir = new Vector3(1, 0.8, 1.4);
     dir.normalize();
@@ -197,6 +282,22 @@ export function createCamera({ camera, dom, rides, worldOf, invalidate, ended })
     frame,
     hold,
     forward,
+    /** The camera that draws: the perspective one, or the orthographic one while it's chosen and Look is on top. */
+    get camera() {
+      return camera;
+    },
+    /** What the camera shows now: "perspective" or "orthographic". */
+    get projection() {
+      return camera.isOrthographicCamera ? "orthographic" : "perspective";
+    },
+    setProjection,
+    /** A body other than Look is on top (true) or Look is (false). */
+    bodyPerspective(on) {
+      bodyForcesPerspective = !!on;
+      applyProjection();
+    },
+    fitOrtho,
+    foldZoom,
     get held() {
       return holds > 0;
     },
@@ -205,7 +306,7 @@ export function createCamera({ camera, dom, rides, worldOf, invalidate, ended })
       return holds > 0 ? heldDepth : null;
     },
     /** How far ahead of the camera the orbit is looking (while held: how far it was). */
-    focusDistance: () => (holds > 0 ? holdDistance : camera.position.distanceTo(controls.target)),
+    focusDistance,
     /** What the camera looks about: the orbit's target, or, held, the camera itself. */
     focusPoint: () => (holds > 0 ? camera.position.toArray() : controls.target.toArray()),
     /**
